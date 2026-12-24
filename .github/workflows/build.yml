@@ -18,6 +18,10 @@ jobs:
     env:
       Project_Path: src/Plugin/StageTourEnhanced.csproj
       Build_Directory: build/${{ matrix.configuration }}
+      # The project references its assemblies from $(GameDir)/dotnet and $(GameDir)/BepInEx.
+      # The Steam install path from the csproj doesn't exist on runners, so point GameDir at a
+      # local folder seeded with the .NET 6 runtime assemblies installed on the runner.
+      GameDir: ${{ github.workspace }}\gamedir
 
     steps:
     - name: Checkout Code
@@ -31,14 +35,24 @@ jobs:
     - name: Setup MSBuild Path
       uses: microsoft/setup-msbuild@v2
 
+    - name: Prepare GameDir (runtime assemblies for project references)
+      shell: pwsh
+      run: |
+        $runtimeDir = Get-ChildItem "$env:ProgramFiles\dotnet\shared\Microsoft.NETCore.App" -Directory |
+          Where-Object { $_.Name -like '6.*' } |
+          Select-Object -First 1
+        if (-not $runtimeDir) { throw ".NET 6 runtime not found on runner" }
+        New-Item -ItemType Directory -Force -Path "$env:GAMEDIR\dotnet" | Out-Null
+        Copy-Item "$($runtimeDir.FullName)\*" "$env:GAMEDIR\dotnet" -Force
+
     - name: Restore Dependencies
       run: dotnet restore ${{ env.Project_Path }}
 
     - name: Build Project
-      run: msbuild ${{ env.Project_Path }} /p:Configuration=${{ matrix.configuration }}
+      run: msbuild ${{ env.Project_Path }} /p:Configuration=${{ matrix.configuration }} /p:GameDir=${{ env.GameDir }}
 
     - name: Publish Application
-      run: dotnet publish ${{ env.Project_Path }} --configuration ${{ matrix.configuration }} --output ${{ env.Build_Directory }}
+      run: dotnet publish ${{ env.Project_Path }} --configuration ${{ matrix.configuration }} --output ${{ env.Build_Directory }} -p:GameDir=${{ env.GameDir }}
 
     - name: Package Build
       run: Compress-Archive -Path ${{ env.Build_Directory }}/* -DestinationPath ./StageTourEnhanced-${{ matrix.configuration }}.zip
