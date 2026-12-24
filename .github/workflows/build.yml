@@ -1,0 +1,73 @@
+name: Build Stage Tour Enhanced
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  actions: read
+
+jobs:
+  build:
+    runs-on: windows-latest
+    strategy:
+      matrix:
+        configuration: [Debug, Release]
+    env:
+      Project_Path: src/Plugin/StageTourEnhanced.csproj
+      Build_Directory: build/${{ matrix.configuration }}
+
+    steps:
+    - name: Checkout Code
+      uses: actions/checkout@v4
+
+    - name: Setup .NET SDK
+      uses: actions/setup-dotnet@v4
+      with:
+        dotnet-version: '6.0.x'  # Matches <TargetFramework>net6.0</TargetFramework> in StageTourEnhanced.csproj
+
+    - name: Setup MSBuild Path
+      uses: microsoft/setup-msbuild@v2
+
+    - name: Restore Dependencies
+      run: dotnet restore ${{ env.Project_Path }}
+
+    - name: Build Project
+      run: msbuild ${{ env.Project_Path }} /p:Configuration=${{ matrix.configuration }}
+
+    - name: Publish Application
+      run: dotnet publish ${{ env.Project_Path }} --configuration ${{ matrix.configuration }} --output ${{ env.Build_Directory }}
+
+    - name: Package Build
+      run: Compress-Archive -Path ${{ env.Build_Directory }}/* -DestinationPath ./StageTourEnhanced-${{ matrix.configuration }}.zip
+
+    - name: Upload Build Artifact
+      uses: actions/upload-artifact@v4
+      with:
+        name: StageTourEnhanced-${{ matrix.configuration }}
+        path: ./StageTourEnhanced-${{ matrix.configuration }}.zip
+
+    - name: Create Release
+      id: create_release
+      if: github.event_name == 'push'
+      uses: actions/create-release@v1
+      env:
+        GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      with:
+        tag_name: release-${{ github.run_number }}-${{ matrix.configuration }}-${{ github.sha }}
+        release_name: Release ${{ github.run_number }} ${{ matrix.configuration }} at ${{ github.event.head_commit.timestamp }}
+        draft: false
+        prerelease: false
+
+    - name: Upload Release Asset
+      if: github.event_name == 'push'
+      uses: actions/upload-release-asset@v1
+      env:
+        GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      with:
+        upload_url: ${{ steps.create_release.outputs.upload_url }}
+        asset_path: ./StageTourEnhanced-${{ matrix.configuration }}.zip
+        asset_name: StageTourEnhanced-${{ matrix.configuration }}.zip
+        asset_content_type: application/zip
