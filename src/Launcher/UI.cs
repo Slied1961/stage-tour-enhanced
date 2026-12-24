@@ -478,7 +478,7 @@ namespace StageTourEnhanced.Launcher
 
             Load += delegate
             {
-                _game.Dir = GameInstall.FindSteamGame(); ReloadSongs(); SelectMenu(0);
+                _game.Dir = GameInstall.LoadGameDir() ?? PickGame(); ReloadSongs(); SelectMenu(0);
                 ShowPage("menu");
                 CheckForUpdate();
             };
@@ -627,7 +627,7 @@ namespace StageTourEnhanced.Launcher
             {
                 case "Play":
                     _info.Icon = "♫"; _info.Title = "Play";
-                    _info.Body = found ? "Launch Stage Tour through Steam. Custom songs show up in Quickplay alongside the base game's songs." : "Stage Tour wasn't found. Pick its folder in Settings.";
+                    _info.Body = found ? "Launch Stage Tour. Custom songs show up in Quickplay alongside the base game's songs." : "Stage Tour wasn't found. Pick its folder in Settings.";
                     StatusRows();
                     break;
                 case "Songs":
@@ -668,8 +668,7 @@ namespace StageTourEnhanced.Launcher
         void StatusRows()
         {
             if (!_game.Exists) { _info.Rows.Add(Kv("Game", "Not found", Theme.Bad)); return; }
-            var own = _game.OwnershipProblem();
-            _info.Rows.Add(own == null ? Kv("Game", "Found (Steam)", Theme.Good) : Kv("Game", "Not a Steam copy", Theme.Bad));
+            _info.Rows.Add(Kv("Game", "Found", Theme.Good));
             _info.Rows.Add(Kv("Mod loader", _game.LoaderInstalled ? "Installed" : "Not installed", _game.LoaderInstalled ? Theme.Good : Theme.Warn));
             var v = _game.ModVersion; var pv = PayloadVersion();
             _info.Rows.Add(Kv("Stage Tour Enhanced", v == null ? "Not installed" : "v" + v + (pv != null && pv != v ? "  (v" + pv + " ready to install)" : ""), v == null || (pv != null && pv != v) ? Theme.Warn : Theme.Good));
@@ -750,13 +749,21 @@ namespace StageTourEnhanced.Launcher
 
         static bool GameRunning() { return Process.GetProcessesByName("StageTour").Length > 0; }
 
+        string PickGame()
+        {
+            using (var d = new OpenFileDialog { Title = "Select StageTour.exe", Filter = "StageTour.exe|StageTour.exe" })
+            {
+                if (d.ShowDialog(this) != DialogResult.OK) return null;
+                var dir = Path.GetDirectoryName(d.FileName);
+                GameInstall.SaveGameDir(dir);
+                return dir;
+            }
+        }
+
         bool NeedGame()
         {
             if (!_game.Exists) { MessageBox.Show(this, "Stage Tour wasn't found. Go to Settings to pick its folder.", Text); return false; }
-            var problem = _game.OwnershipProblem();
-            if (problem == null) return true;
-            MessageBox.Show(this, problem + "\r\n\r\nBuy Stage Tour on Steam to use custom songs.", Text);
-            return false;
+            return true;
         }
 
         bool NotRunning()
@@ -772,7 +779,7 @@ namespace StageTourEnhanced.Launcher
             if (GameRunning()) { MessageBox.Show(this, "Stage Tour is already running.", Text); return; }
             if (_game.ModInstalled && _game.ModdedEnabled && _game.RecordedBuild() != null && _game.RecordedBuild() != _game.GameBuild())
                 MessageBox.Show(this, "Stage Tour has updated since the mod was installed. The first launch takes a bit longer.\r\nIf it crashes, switch to vanilla and check for a mod update.", Text);
-            Shell.Open("steam://rungameid/" + GameInstall.AppId);
+            Process.Start(new ProcessStartInfo(Path.Combine(_game.Dir, GameInstall.ExeName)) { WorkingDirectory = _game.Dir, UseShellExecute = true });
         }
 
         void ToggleMode()
@@ -927,8 +934,8 @@ namespace StageTourEnhanced.Launcher
             }
             using (var dlg = new SettingsDialog(_game, ExtraFolders()))
             {
-                if (dlg.ShowDialog(this) != DialogResult.OK) { if (dlg.GameDirChanged) { _game.Dir = dlg.GameDir; ReloadSongs(); } return; }
-                if (dlg.GameDirChanged) _game.Dir = dlg.GameDir;
+                if (dlg.ShowDialog(this) != DialogResult.OK) { if (dlg.GameDirChanged) { _game.Dir = dlg.GameDir; GameInstall.SaveGameDir(dlg.GameDir); ReloadSongs(); } return; }
+                if (dlg.GameDirChanged) { _game.Dir = dlg.GameDir; GameInstall.SaveGameDir(dlg.GameDir); }
                 if (_game.Exists) SaveFolders(dlg.Folders);
                 ReloadSongs();
             }
@@ -981,7 +988,7 @@ namespace StageTourEnhanced.Launcher
                     if (d.ShowDialog(this) == DialogResult.OK)
                     {
                         if (!File.Exists(Path.Combine(d.SelectedPath, GameInstall.ExeName))) { MessageBox.Show(this, "StageTour.exe isn't in that folder.", Text); return; }
-                        GameDir = d.SelectedPath; GameDirChanged = true; _gameLabel.Text = GameDir;
+                        GameDir = d.SelectedPath; GameDirChanged = true; GameInstall.SaveGameDir(d.SelectedPath); _gameLabel.Text = GameDir;
                     }
             };
 

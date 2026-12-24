@@ -103,27 +103,22 @@ namespace StageTourEnhanced.Launcher
             File.WriteAllText(StateFile, GameBuild() ?? "");
         }
 
-        static readonly string[] PirateMarkers =
-        {
-            "steam_emu.ini", "steam_api64.cdx", "steam_api64_o.dll", "steam_api_o.dll", "steam_interfaces.txt", "local_save.txt",
-            "SmartSteamEmu.ini", "SmartSteamEmu64.dll", "cream_api.ini", "OnlineFix.ini", "OnlineFix64.dll", "CODEX.ini", "ALI213.ini",
-            "3DMGAME.ini", "valve.ini", "hlm.ini", "EMPRESS.ini", "Goldberg.ini", "steamclient_loader.exe", "ColdClientLoader.ini",
-        };
-        static readonly string[] PirateFolders = { "steam_settings", "SmartSteamEmu", "Goldberg", "CODEX", "EMPRESS" };
+        static string SettingsFile { get { return Path.Combine(Path.GetDirectoryName(Application.ExecutablePath), "game-path.txt"); } }
 
-        public string OwnershipProblem()
+        public static string LoadGameDir()
         {
-            if (!Exists) return "Stage Tour wasn't found.";
-            if (!SteamOwnsInstall()) return "Stage Tour Enhanced only works with a copy of Stage Tour installed through Steam.";
-            foreach (var dir in new[] { Dir, Path.Combine(Dir, "StageTour_Data", "Plugins", "x86_64") })
+            try
             {
-                if (!Directory.Exists(dir)) continue;
-                foreach (var f in PirateMarkers)
-                    if (File.Exists(Path.Combine(dir, f))) return "This copy of Stage Tour doesn't look like a genuine Steam install, so the mod can't be used with it.";
-                foreach (var d in PirateFolders)
-                    if (Directory.Exists(Path.Combine(dir, d))) return "This copy of Stage Tour doesn't look like a genuine Steam install, so the mod can't be used with it.";
+                var p = File.ReadAllText(SettingsFile).Trim();
+                if (p.Length > 0 && File.Exists(Path.Combine(p, ExeName))) return p;
             }
+            catch { }
             return null;
+        }
+
+        public static void SaveGameDir(string dir)
+        {
+            try { File.WriteAllText(SettingsFile, dir); } catch { }
         }
 
         /// True when the launcher runs under Wine (Linux / Steam Deck).
@@ -141,57 +136,6 @@ namespace StageTourEnhanced.Launcher
             }
         }
 
-        bool SteamOwnsInstall()
-        {
-            try
-            {
-                var common = Directory.GetParent(Dir);
-                var steamapps = common != null ? common.Parent : null;
-                if (steamapps == null || !File.Exists(Path.Combine(steamapps.FullName, "appmanifest_" + AppId + ".acf"))) return false;
-                // Linux Steam doesn't write to Wine's registry, so there the install manifest is the check here.
-                // (The mod checks ownership with Steam itself when the game starts either way.)
-                if (UnderWine) return true;
-                var key = Registry.CurrentUser.OpenSubKey(@"Software\Valve\Steam\Apps\" + AppId);
-                return key != null;
-            }
-            catch { return false; }
-        }
-
-        public static string FindSteamGame()
-        {
-            var steamRoots = new List<string>();
-            foreach (var key in new[] { @"HKEY_CURRENT_USER\Software\Valve\Steam", @"HKEY_LOCAL_MACHINE\SOFTWARE\WOW6432Node\Valve\Steam", @"HKEY_LOCAL_MACHINE\SOFTWARE\Valve\Steam" })
-            {
-                try
-                {
-                    var v = (Registry.GetValue(key, "SteamPath", null) ?? Registry.GetValue(key, "InstallPath", null)) as string;
-                    if (!string.IsNullOrEmpty(v)) steamRoots.Add(v.Replace('/', '\\'));
-                }
-                catch { }
-            }
-            steamRoots.Add(@"C:\Program Files (x86)\Steam");
-            foreach (var root in steamRoots.Distinct(StringComparer.OrdinalIgnoreCase))
-            {
-                var libs = new List<string> { root };
-                var vdf = Path.Combine(root, "steamapps", "libraryfolders.vdf");
-                if (File.Exists(vdf))
-                    foreach (Match m in Regex.Matches(File.ReadAllText(vdf), "\"path\"\\s+\"([^\"]+)\""))
-                        libs.Add(m.Groups[1].Value.Replace("\\\\", "\\"));
-                foreach (var lib in libs.Distinct(StringComparer.OrdinalIgnoreCase))
-                {
-                    var acf = Path.Combine(lib, "steamapps", "appmanifest_" + AppId + ".acf");
-                    string dir = null;
-                    if (File.Exists(acf))
-                    {
-                        var m = Regex.Match(File.ReadAllText(acf), "\"installdir\"\\s+\"([^\"]+)\"");
-                        if (m.Success) dir = Path.Combine(lib, "steamapps", "common", m.Groups[1].Value);
-                    }
-                    if (dir == null) dir = Path.Combine(lib, "steamapps", "common", "STAGE TOUR");
-                    if (File.Exists(Path.Combine(dir, ExeName))) return dir;
-                }
-            }
-            return null;
-        }
     }
 
     sealed class SongInfo
