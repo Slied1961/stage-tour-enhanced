@@ -1,4 +1,4 @@
-name: Build Stage Tour Enhanced Launcher
+name: Build and Release Stage Tour Enhanced Launcher
 
 on:
   push:
@@ -105,4 +105,83 @@ jobs:
 
           The plugin was not built because it requires external game and BepInEx assemblies.
           Install / Repair requires a separate mod folder next to the launcher.
+          "@ | Add-Content -LiteralPath $env:GITHUB_STEP_SUMMARY
+
+  release:
+    name: Publish launcher release
+    needs: launcher
+    # Publish default-branch builds; pull requests and other branches only build artifacts.
+    if: >-
+      github.event_name != 'pull_request' &&
+      github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+    runs-on: windows-latest
+    permissions:
+      contents: write
+    defaults:
+      run:
+        shell: pwsh
+
+    steps:
+      - name: Download launcher artifacts
+        uses: actions/download-artifact@v7
+        with:
+          pattern: StageTourEnhancedLauncher-*
+          path: artifacts
+          merge-multiple: false
+
+      - name: Package release downloads
+        run: |
+          $ErrorActionPreference = 'Stop'
+          Add-Type -AssemblyName System.IO.Compression.FileSystem
+          $assetsDir = Join-Path $PWD.Path 'release-assets'
+          New-Item -ItemType Directory -Force -Path $assetsDir | Out-Null
+          foreach ($configuration in @('Debug', 'Release')) {
+            $artifactDir = Join-Path $PWD.Path "artifacts/StageTourEnhancedLauncher-$configuration"
+            $exe = Join-Path $artifactDir 'StageTourEnhancedLauncher.exe'
+            if (-not (Test-Path -LiteralPath $exe)) {
+              throw "The $configuration launcher artifact is missing its executable."
+            }
+            $zip = Join-Path $assetsDir "StageTourEnhancedLauncher-$configuration.zip"
+            [System.IO.Compression.ZipFile]::CreateFromDirectory($artifactDir, $zip)
+          }
+
+      - name: Create GitHub release and upload downloads
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          # A new attempt gets a unique tag, so reruns also work with immutable releases.
+          RELEASE_TAG: launcher-${{ github.run_number }}-${{ github.run_attempt }}
+          BUILD_NUMBER: ${{ github.run_number }}
+          BUILD_ATTEMPT: ${{ github.run_attempt }}
+          SOURCE_SHA: ${{ github.sha }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $assets = @('Debug', 'Release') | ForEach-Object {
+            Join-Path $PWD.Path "release-assets/StageTourEnhancedLauncher-$_.zip"
+          }
+          foreach ($asset in $assets) {
+            if (-not (Test-Path -LiteralPath $asset)) { throw "Missing release download: $asset" }
+          }
+          $notesFile = Join-Path $env:RUNNER_TEMP 'launcher-release-notes.md'
+          @"
+          Standalone Stage Tour Enhanced launcher for Windows (.NET Framework 4.8).
+
+          - Download **StageTourEnhancedLauncher-Release.zip** for normal use.
+          - **StageTourEnhancedLauncher-Debug.zip** is also available for debugging.
+          - Extract the ZIP before running StageTourEnhancedLauncher.exe.
+
+          **Install / Repair requires the separate mod folder next to the launcher.**
+          These downloads do not include BepInEx, the game assemblies, or the compiled plugin. You can get them from tonka4rly repo in the releases.
+
+          Source commit: $env:SOURCE_SHA
+          [Build details]($env:RUN_URL)
+          "@ | Set-Content -LiteralPath $notesFile -Encoding utf8
+
+          $title = "Stage Tour Enhanced Launcher - Build $env:BUILD_NUMBER.$env:BUILD_ATTEMPT"
+          $releaseUrl = & gh release create $env:RELEASE_TAG @assets --target $env:SOURCE_SHA --title $title --notes-file $notesFile --latest
+          if ($LASTEXITCODE -ne 0) { throw "Release publishing failed with exit code $LASTEXITCODE." }
+          @"
+          ## Launcher release published
+          [Download Debug and Release ZIPs]($releaseUrl)
           "@ | Add-Content -LiteralPath $env:GITHUB_STEP_SUMMARY
