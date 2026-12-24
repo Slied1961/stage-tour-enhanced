@@ -1,4 +1,4 @@
-name: Build Stage Tour Enhanced
+name: Build Stage Tour Enhanced Launcher
 
 on:
   push:
@@ -6,82 +6,103 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: write
-  actions: read
+  contents: read
 
+# The plugin needs BepInEx/core and game-generated BepInEx/interop DLLs.
+# Build the standalone launcher here without committing those dependencies.
 jobs:
-  build:
+  launcher:
+    name: Launcher (${{ matrix.configuration }})
     runs-on: windows-latest
     strategy:
+      fail-fast: false
       matrix:
         configuration: [Debug, Release]
     env:
-      Project_Path: src/Plugin/StageTourEnhanced.csproj
-      Build_Directory: build/${{ matrix.configuration }}
-      # The project references its assemblies from $(GameDir)/dotnet and $(GameDir)/BepInEx.
-      # The Steam install path from the csproj doesn't exist on runners, so point GameDir at a
-      # local folder seeded with the .NET 6 runtime assemblies installed on the runner.
-      GameDir: ${{ github.workspace }}\gamedir
+      CONFIGURATION: ${{ matrix.configuration }}
+      BUILD_DIRECTORY: build/launcher/${{ matrix.configuration }}
+    defaults:
+      run:
+        shell: pwsh
 
     steps:
-    - name: Checkout Code
-      uses: actions/checkout@v4
+      - name: Checkout code
+        uses: actions/checkout@v6
 
-    - name: Setup .NET SDK
-      uses: actions/setup-dotnet@v4
-      with:
-        dotnet-version: '6.0.x'  # Matches <TargetFramework>net6.0</TargetFramework> in StageTourEnhanced.csproj
+      - name: Compile launcher (.NET Framework 4.8)
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio/Installer/vswhere.exe'
+          if (-not (Test-Path -LiteralPath $vswhere)) {
+            throw 'Visual Studio locator (vswhere.exe) was not found on the runner.'
+          }
+          $compiler = & $vswhere -latest -products '*' -requires Microsoft.Component.MSBuild -find 'MSBuild\**\Bin\Roslyn\csc.exe' |
+            Select-Object -First 1
+          if (-not $compiler) { throw 'The Visual Studio C# compiler was not found on the runner.' }
 
-    - name: Setup MSBuild Path
-      uses: microsoft/setup-msbuild@v2
+          $referenceDir = Join-Path ${env:ProgramFiles(x86)} 'Reference Assemblies/Microsoft/Framework/.NETFramework/v4.8'
+          if (-not (Test-Path -LiteralPath $referenceDir)) {
+            throw 'The .NET Framework 4.8 targeting pack was not found on the runner.'
+          }
+          $outputDir = Join-Path $env:GITHUB_WORKSPACE $env:BUILD_DIRECTORY
+          New-Item -ItemType Directory -Force -Path $outputDir | Out-Null
+          $exe = Join-Path $outputDir 'StageTourEnhancedLauncher.exe'
 
-    - name: Prepare GameDir (runtime assemblies for project references)
-      shell: pwsh
-      run: |
-        $runtimeDir = Get-ChildItem "$env:ProgramFiles\dotnet\shared\Microsoft.NETCore.App" -Directory |
-          Where-Object { $_.Name -like '6.*' } |
-          Select-Object -First 1
-        if (-not $runtimeDir) { throw ".NET 6 runtime not found on runner" }
-        New-Item -ItemType Directory -Force -Path "$env:GAMEDIR\dotnet" | Out-Null
-        Copy-Item "$($runtimeDir.FullName)\*" "$env:GAMEDIR\dotnet" -Force
+          # Match the sources, framework references, and font resources in src/Launcher/build.sh.
+          $compilerArgs = @(
+            '/nologo', '/noconfig', '/nostdlib+', '/target:winexe', '/platform:anycpu',
+            "/out:$exe", "/lib:$referenceDir",
+            '/reference:mscorlib.dll', '/reference:System.dll', '/reference:System.Core.dll',
+            '/reference:System.Drawing.dll', '/reference:System.Windows.Forms.dll',
+            '/reference:System.IO.Compression.dll', '/reference:System.IO.Compression.FileSystem.dll',
+            '/resource:src\Launcher\fonts\BebasNeue-Regular.ttf,BebasNeue-Regular.ttf',
+            '/resource:src\Launcher\fonts\Saira-Regular.ttf,Saira-Regular.ttf',
+            '/resource:src\Launcher\fonts\Saira-SemiBold.ttf,Saira-SemiBold.ttf',
+            'src\Launcher\Core.cs', 'src\Launcher\UI.cs',
+            'src\Charts\ConPackage.cs', 'src\Charts\Dta.cs', 'src\Charts\RbSong.cs', 'src\Charts\XboxImage.cs'
+          )
+          if ($env:CONFIGURATION -eq 'Debug') {
+            $compilerArgs += '/debug:full', '/optimize-', '/define:DEBUG;TRACE'
+          } else {
+            $compilerArgs += '/debug:pdbonly', '/optimize+', '/define:TRACE'
+          }
+          & $compiler @compilerArgs
+          if ($LASTEXITCODE -ne 0) { throw "Launcher compilation failed with exit code $LASTEXITCODE." }
+          if (-not (Test-Path -LiteralPath $exe)) { throw 'The compiler did not produce the launcher executable.' }
 
-    - name: Restore Dependencies
-      run: dotnet restore ${{ env.Project_Path }}
+      - name: Prepare launcher artifact
+        run: |
+          $outputDir = Join-Path $env:GITHUB_WORKSPACE $env:BUILD_DIRECTORY
+          Copy-Item -LiteralPath 'LICENSE' -Destination $outputDir
+          Copy-Item -Path 'src/Launcher/fonts/OFL-*.txt' -Destination $outputDir
+          @'
+          Stage Tour Enhanced - Launcher build
 
-    - name: Build Project
-      run: msbuild ${{ env.Project_Path }} /p:Configuration=${{ matrix.configuration }} /p:GameDir=${{ env.GameDir }}
+          Run StageTourEnhancedLauncher.exe on Windows with .NET Framework 4.8.
+          This artifact contains the launcher and its embedded fonts.
+          Install / Repair requires the separate mod folder next to the launcher,
+          including BepInEx and the compiled StageTourEnhanced plugin.
+          The plugin and game assemblies are not included in this build.
+          '@ | Set-Content -LiteralPath (Join-Path $outputDir 'README.txt') -Encoding utf8
 
-    - name: Publish Application
-      run: dotnet publish ${{ env.Project_Path }} --configuration ${{ matrix.configuration }} --output ${{ env.Build_Directory }} -p:GameDir=${{ env.GameDir }}
+      - name: Upload launcher artifact
+        id: artifact
+        uses: actions/upload-artifact@v6
+        with:
+          name: StageTourEnhancedLauncher-${{ matrix.configuration }}
+          path: ${{ env.BUILD_DIRECTORY }}/
+          if-no-files-found: error
 
-    - name: Package Build
-      run: Compress-Archive -Path ${{ env.Build_Directory }}/* -DestinationPath ./StageTourEnhanced-${{ matrix.configuration }}.zip
+      - name: Write build summary
+        env:
+          ARTIFACT_URL: ${{ steps.artifact.outputs.artifact-url }}
+        run: |
+          @"
+          ## Launcher $env:CONFIGURATION
+          Compiled StageTourEnhancedLauncher.exe for .NET Framework 4.8.
 
-    - name: Upload Build Artifact
-      uses: actions/upload-artifact@v4
-      with:
-        name: StageTourEnhanced-${{ matrix.configuration }}
-        path: ./StageTourEnhanced-${{ matrix.configuration }}.zip
+          [Download launcher artifact]($env:ARTIFACT_URL)
 
-    - name: Create Release
-      id: create_release
-      if: github.event_name == 'push'
-      uses: actions/create-release@v1
-      env:
-        GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-      with:
-        tag_name: release-${{ github.run_number }}-${{ matrix.configuration }}-${{ github.sha }}
-        release_name: Release ${{ github.run_number }} ${{ matrix.configuration }} at ${{ github.event.head_commit.timestamp }}
-        draft: false
-        prerelease: false
-
-    - name: Upload Release Asset
-      if: github.event_name == 'push'
-      uses: actions/upload-release-asset@v1
-      env:
-        GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-      with:
-        upload_url: ${{ steps.create_release.outputs.upload_url }}
-        asset_path: ./StageTourEnhanced-${{ matrix.configuration }}.zip
-        asset_name: StageTourEnhanced-${{ matrix.configuration }}.zip
-        asset_content_type: application/zip
+          The plugin was not built because it requires external game and BepInEx assemblies.
+          Install / Repair requires a separate mod folder next to the launcher.
+          "@ | Add-Content -LiteralPath $env:GITHUB_STEP_SUMMARY
