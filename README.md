@@ -1,5 +1,5 @@
 "Piracy is bad, unlike handing out massive amounts of copyrighted music"
-Make sure to add the mod folder as this is only the launcher. 
+- Make sure to add the mod folder as this is only the launcher. 
 # Stage Tour Enhanced
 
 Play Clone Hero and Rock Band custom songs in **Stage Tour**, play Tour as a band, or battle your friends.
