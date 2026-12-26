@@ -14,7 +14,7 @@ namespace StageTourEnhanced
             if (populate != null)
                 harmony.Patch(populate, prefix: new HarmonyMethod(typeof(ApiGuard), nameof(PopulateLeaderboardPrefix)));
             else Plugin.L.LogError("API guard: Leaderboard.PopulateLeaderboard not found");
-            Plugin.L.LogInfo("API guard on (custom songs never reach RedOctane's servers).");
+            Plugin.L.LogInfo("API guard on (only blocks custom leaderboards, the gameplay score stream, and analytics; room messages are not filtered).");
         }
 
         private static bool PopulateLeaderboardPrefix(RebirthClient.Menu.MusicLibrary.Leaderboard __instance)
